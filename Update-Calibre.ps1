@@ -25,6 +25,43 @@ function Update-Calibre {
         }
     }
     
+    # Function to filter out progress bars and spinner characters
+    function Filter-WingetOutput {
+        param([string]$Line)
+        
+        # Skip empty or whitespace-only lines
+        if ([string]::IsNullOrWhiteSpace($Line)) {
+            return $false
+        }
+        
+        # Skip lines that contain common progress bar Unicode characters (using Unicode codes)
+        if ($Line -match "[\u2588\u2593\u2592\u2591\u25D0\u25D3\u25D1\u25D2\u25AC]") {
+            return $false
+        }
+        
+        # Skip lines with only spinner characters and whitespace
+        if ($Line -match '^\s*[\-\\/\|]+\s*$') {
+            return $false
+        }
+        
+        # Skip lines that are just percentages
+        if ($Line -match '^\s*\d+%\s*$') {
+            return $false
+        }
+        
+        # Skip lines with download progress (KB/MB indicators)
+        if ($Line -match '\d+\s*(KB|MB)\s*/\s*\d+\.?\d*\s*(KB|MB)') {
+            return $false
+        }
+        
+        # Skip lines that only contain special box-drawing characters
+        if ($Line -match '^[\s\u2500-\u257F]+$') {
+            return $false
+        }
+        
+        return $true
+    }
+    
     try {
         # Check if winget exists
         if (-not (Test-Path $WingetPath)) {
@@ -41,13 +78,22 @@ function Update-Calibre {
         
         Write-LogEntry "Starting Calibre update check..."
         
-        # Use the original approach but capture output properly
+        # Capture output and filter it
         $output = & $WingetPath upgrade --id calibre.calibre --silent --accept-package-agreements --accept-source-agreements 2>&1
         $exitCode = $LASTEXITCODE
         
-        # Write winget output to log
+        # Filter and write winget output to log
         if ($output) {
-            $output | ForEach-Object { $_.ToString() } | Out-File -FilePath $LogPath -Append -Encoding UTF8
+            $filteredOutput = $output | ForEach-Object { 
+                $line = $_.ToString()
+                if (Filter-WingetOutput -Line $line) {
+                    $line
+                }
+            }
+            
+            if ($filteredOutput) {
+                $filteredOutput | Out-File -FilePath $LogPath -Append -Encoding UTF8
+            }
         }
         
         # Handle different exit codes
@@ -78,10 +124,7 @@ function Update-Calibre {
         Write-LogEntry "An error occurred during the Calibre update check: $($_.Exception.Message)" "Error"
         return $false
     }
-
 }
-
-
 
 # Main execution
 $wingetPath = "$env:LOCALAPPDATA\Microsoft\WindowsApps\winget.exe"
@@ -104,7 +147,7 @@ if ($result) {
 # Optional: Display recent log entries
 Write-Host "`nRecent log entries:" -ForegroundColor Cyan
 if (Test-Path $logFile) {
-    Get-Content $logFile -Tail 5 | ForEach-Object { 
+    Get-Content $logFile -Tail 10 | ForEach-Object { 
         Write-Host "  $_" -ForegroundColor Gray 
     }
 } else {
