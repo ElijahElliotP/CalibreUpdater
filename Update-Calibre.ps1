@@ -1,155 +1,142 @@
-function Update-Calibre {
-    param(
-        [string]$LogPath = "C:\winget_calibre_update.log",
-        [string]$WingetPath = "$env:LOCALAPPDATA\Microsoft\WindowsApps\winget.exe"
-    )
-    
-    $timestamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
-    
-    # Function to write to both console and log
-    function Write-LogEntry {
-        param(
-            [string]$Message,
-            [string]$Type = "Info"
-        )
-        $logEntry = "${timestamp}: $Message"
+# Calibre Update Script - Simplified Version
+# This script updates Calibre using winget and logs all activity
+
+# CONFIGURATION
+$WingetPath = "$env:LOCALAPPDATA\Microsoft\WindowsApps\winget.exe"
+$LogPath = "$env:LOCALAPPDATA\CalibreUpdateLogs\winget_calibre_update.log"
+$CalibrePackageId = "calibre.calibre"
+
+# INITIALIZE
+$Timestamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
+$UpdateSuccessful = $false
+
+# DISPLAY HEADER
+Write-Host "=== Calibre Update Script ===" -ForegroundColor Cyan
+Write-Host "Log file: $LogPath" -ForegroundColor Gray
+Write-Host ""
+
+# CHECK PREREQUISITES
+if (-not (Test-Path $WingetPath)) {
+    $ErrorMessage = "${Timestamp}: ERROR - winget not found at $WingetPath"
+    Write-Host $ErrorMessage -ForegroundColor Red
+    $ErrorMessage | Out-File -FilePath $LogPath -Append -Encoding UTF8
+    exit 1
+}
+
+# Ensure log directory exists
+$LogDirectory = Split-Path $LogPath -Parent
+if (-not (Test-Path $LogDirectory)) {
+    New-Item -ItemType Directory -Path $LogDirectory -Force | Out-Null
+    $LogMessage = "${Timestamp}: Created log directory: $LogDirectory"
+    Write-Host $LogMessage -ForegroundColor White
+    $LogMessage | Out-File -FilePath $LogPath -Append -Encoding UTF8
+}
+
+# START UPDATE PROCESS
+$StartMessage = "${Timestamp}: Starting Calibre update check..."
+Write-Host $StartMessage -ForegroundColor White
+$StartMessage | Out-File -FilePath $LogPath -Append -Encoding UTF8
+
+# Run winget upgrade command
+try {
+    $WingetOutput = & $WingetPath upgrade --id $CalibrePackageId --silent --accept-package-agreements --accept-source-agreements 2>&1
+    $ExitCode = $LASTEXITCODE
+}
+catch {
+    $ErrorMessage = "${Timestamp}: ERROR - Exception occurred: $($_.Exception.Message)"
+    Write-Host $ErrorMessage -ForegroundColor Red
+    $ErrorMessage | Out-File -FilePath $LogPath -Append -Encoding UTF8
+    exit 1
+}
+
+# PROCESS AND LOG WINGET OUTPUT
+if ($WingetOutput) {
+    foreach ($Line in $WingetOutput) {
+        $LineText = $Line.ToString()
         
-        # Write to log file first
-        $logEntry | Out-File -FilePath $LogPath -Append -Encoding UTF8
-        
-        # Then write to console
-        switch ($Type) {
-            "Error" { Write-Host $logEntry -ForegroundColor Red }
-            "Warning" { Write-Host $logEntry -ForegroundColor Yellow }
-            default { Write-Host $logEntry -ForegroundColor White }
-        }
-    }
-    
-    # Function to filter out progress bars and spinner characters
-    function Filter-WingetOutput {
-        param([string]$Line)
-        
-        # Skip empty or whitespace-only lines
-        if ([string]::IsNullOrWhiteSpace($Line)) {
-            return $false
-        }
-        
-        # Skip lines that contain common progress bar Unicode characters (using Unicode codes)
-        if ($Line -match "[\u2588\u2593\u2592\u2591\u25D0\u25D3\u25D1\u25D2\u25AC]") {
-            return $false
-        }
-        
-        # Skip lines with only spinner characters and whitespace
-        if ($Line -match '^\s*[\-\\/\|]+\s*$') {
-            return $false
-        }
-        
-        # Skip lines that are just percentages
-        if ($Line -match '^\s*\d+%\s*$') {
-            return $false
-        }
-        
-        # Skip lines with download progress (KB/MB indicators)
-        if ($Line -match '\d+\s*(KB|MB)\s*/\s*\d+\.?\d*\s*(KB|MB)') {
-            return $false
-        }
-        
-        # Skip lines that only contain special box-drawing characters
-        if ($Line -match '^[\s\u2500-\u257F]+$') {
-            return $false
-        }
-        
-        return $true
-    }
-    
-    try {
-        # Check if winget exists
-        if (-not (Test-Path $WingetPath)) {
-            Write-LogEntry "winget not found at $WingetPath" "Error"
-            return $false
+        # Skip empty lines
+        if ([string]::IsNullOrWhiteSpace($LineText)) {
+            continue
         }
         
-        # Ensure log directory exists
-        $logDir = Split-Path $LogPath -Parent
-        if (-not (Test-Path $logDir)) {
-            New-Item -ItemType Directory -Path $logDir -Force | Out-Null
-            Write-LogEntry "Created log directory: $logDir"
+        # Skip progress bars (contains block characters)
+        if ($LineText -match "[\u2588\u2593\u2592\u2591\u25D0\u25D3\u25D1\u25D2\u25AC]") {
+            continue
         }
         
-        Write-LogEntry "Starting Calibre update check..."
-        
-        # Capture output and filter it
-        $output = & $WingetPath upgrade --id calibre.calibre --silent --accept-package-agreements --accept-source-agreements 2>&1
-        $exitCode = $LASTEXITCODE
-        
-        # Filter and write winget output to log
-        if ($output) {
-            $filteredOutput = $output | ForEach-Object { 
-                $line = $_.ToString()
-                if (Filter-WingetOutput -Line $line) {
-                    $line
-                }
-            }
-            
-            if ($filteredOutput) {
-                $filteredOutput | Out-File -FilePath $LogPath -Append -Encoding UTF8
-            }
+        # Skip spinner characters
+        if ($LineText -match '^\s*[\-\\/\|]+\s*$') {
+            continue
         }
         
-        # Handle different exit codes
-        switch ($exitCode) {
-            0 { 
-                Write-LogEntry "Calibre update completed successfully."
-                return $true
-            }
-            -1978335189 { 
-                Write-LogEntry "No updates available for Calibre (already up to date)."
-                return $true
-            }
-            -1978335212 { 
-                Write-LogEntry "Calibre package not found or not installed via winget." "Warning"
-                return $false
-            }
-            $null {
-                Write-LogEntry "Unable to determine exit code." "Warning"
-                return $false
-            }
-            default { 
-                Write-LogEntry "Update completed with exit code: $exitCode. Check log for details." "Warning"
-                return $false
-            }
+        # Skip percentage-only lines
+        if ($LineText -match '^\s*\d+%\s*$') {
+            continue
         }
         
-    } catch {
-        Write-LogEntry "An error occurred during the Calibre update check: $($_.Exception.Message)" "Error"
-        return $false
+        # Skip download progress indicators
+        if ($LineText -match '\d+\s*(KB|MB)\s*/\s*\d+\.?\d*\s*(KB|MB)') {
+            continue
+        }
+        
+        # Skip box-drawing characters
+        if ($LineText -match '^[\s\u2500-\u257F]+$') {
+            continue
+        }
+        
+        # Write valid lines to log
+        $LineText | Out-File -FilePath $LogPath -Append -Encoding UTF8
     }
 }
 
-# Main execution
-$wingetPath = "$env:LOCALAPPDATA\Microsoft\WindowsApps\winget.exe"
-$logFile = "C:\winget_calibre_update.log"
+# INTERPRET EXIT CODE AND LOG RESULT
+if ($ExitCode -eq 0) {
+    $ResultMessage = "${Timestamp}: Calibre update completed successfully."
+    Write-Host $ResultMessage -ForegroundColor White
+    $ResultMessage | Out-File -FilePath $LogPath -Append -Encoding UTF8
+    $UpdateSuccessful = $true
+}
+elseif ($ExitCode -eq -1978335189) {
+    $ResultMessage = "${Timestamp}: No updates available for Calibre (already up to date)."
+    Write-Host $ResultMessage -ForegroundColor White
+    $ResultMessage | Out-File -FilePath $LogPath -Append -Encoding UTF8
+    $UpdateSuccessful = $true
+}
+elseif ($ExitCode -eq -1978335212) {
+    $ResultMessage = "${Timestamp}: WARNING - Calibre package not found or not installed via winget."
+    Write-Host $ResultMessage -ForegroundColor Yellow
+    $ResultMessage | Out-File -FilePath $LogPath -Append -Encoding UTF8
+    $UpdateSuccessful = $false
+}
+elseif ($null -eq $ExitCode) {
+    $ResultMessage = "${Timestamp}: WARNING - Unable to determine exit code."
+    Write-Host $ResultMessage -ForegroundColor Yellow
+    $ResultMessage | Out-File -FilePath $LogPath -Append -Encoding UTF8
+    $UpdateSuccessful = $false
+}
+else {
+    $ResultMessage = "${Timestamp}: WARNING - Update completed with exit code: $ExitCode. Check log for details."
+    Write-Host $ResultMessage -ForegroundColor Yellow
+    $ResultMessage | Out-File -FilePath $LogPath -Append -Encoding UTF8
+    $UpdateSuccessful = $false
+}
 
-Write-Host "=== Calibre Update Script ===" -ForegroundColor Cyan
-Write-Host "Log file: $logFile" -ForegroundColor Gray
-Write-Host "" # Empty line
+# DISPLAY SUMMARY
+Write-Host ""
 
-$result = Update-Calibre -LogPath $logFile -WingetPath $wingetPath
-
-Write-Host "" # Empty line
-
-if ($result) {
+if ($UpdateSuccessful) {
     Write-Host "Update process completed successfully." -ForegroundColor Green
 } else {
     Write-Host "Update process completed with issues. Check the log file for details." -ForegroundColor Yellow
 }
 
-# Optional: Display recent log entries
+# DISPLAY RECENT LOG ENTRIES
 Write-Host "`nRecent log entries:" -ForegroundColor Cyan
-if (Test-Path $logFile) {
-    Get-Content $logFile -Tail 10 | ForEach-Object { 
+
+if (Test-Path $LogPath) {
+    Get-Content $LogPath -Tail 10 | ForEach-Object { 
         Write-Host "  $_" -ForegroundColor Gray 
     }
 } else {
-    Write-Host " Log file not found." -ForegroundColor Gray
+    Write-Host "  Log file not found." -ForegroundColor Gray
 }
